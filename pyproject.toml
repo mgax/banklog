@@ -1,0 +1,20 @@
+[project]
+name = "banklog"
+version = "0.1.0"
+description = "Download bank transactions daily into a git-tracked JSONL ledger"
+readme = "README.md"
+requires-python = ">=3.12"
+dependencies = ["httpx>=0.28"]
+
+[project.scripts]
+banklog = "banklog.cli:main"
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[dependency-groups]
+dev = ["pytest>=8"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

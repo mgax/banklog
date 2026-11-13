@@ -1,0 +1,11 @@
+[Unit]
+Description=Download bank transactions into the banklog ledger
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+WorkingDirectory=%h/banklog
+Environment=BANKLOG_SECRETS=%h/banklog/secrets.toml
+Environment=BANKLOG_DATA=%h/banklog/data
+ExecStart=%h/.local/bin/uv run --frozen banklog sync

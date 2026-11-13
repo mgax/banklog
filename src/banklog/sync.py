@@ -1,0 +1,133 @@
+import json
+from datetime import date, datetime, timedelta, timezone
+from pathlib import Path
+
+from .gocardless import GoCardless
+from .ledger import Ledger, normalize, safe_name
+from .state import State
+
+SOURCE = "gocardless"
+LOOKBACK_DAYS = 14
+EXPIRY_WARNING_DAYS = 14
+DEFAULT_ACCESS_DAYS = 90
+LINKED = "LN"
+# Requisition statuses that will never become LN.
+DEAD = {"RJ", "EX", "SU"}
+
+
+class LinkError(Exception):
+    pass
+
+
+def account_key(details: dict, account_id: str) -> str:
+    """Stable ledger folder name; GoCardless account ids change on every re-link."""
+    return (
+        details.get("iban")
+        or details.get("bban")
+        or details.get("resourceId")
+        or f"{details.get('currency', 'XXX')}-{account_id}"
+    )
+
+
+class Syncer:
+    def __init__(self, gc: GoCardless, state: State, ledger: Ledger, raw_dir: Path, now=None):
+        self.gc = gc
+        self.state = state
+        self.ledger = ledger
+        self.raw_dir = raw_dir
+        self.now = now or (lambda: datetime.now(timezone.utc))
+
+    def dump_raw(self, bank: str, label: str, data: dict) -> None:
+        path = self.raw_dir / safe_name(bank) / f"{self.now():%Y%m%dT%H%M%S}-{safe_name(label)}.json"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(json.dumps(data, indent=2) + "\n")
+
+    def start_link(self, name: str, institution_id: str, redirect: str) -> str:
+        """Create an agreement for the maximum history and access period; return the consent URL."""
+        institution = self.gc.institution(institution_id)
+        history_days = int(institution["transaction_total_days"])
+        access_days = int(institution.get("max_access_valid_for_days") or DEFAULT_ACCESS_DAYS)
+        agreement = self.gc.create_agreement(institution_id, history_days, access_days)
+        requisition = self.gc.create_requisition(
+            institution_id, agreement["id"], redirect, f"{name}-{self.now():%Y%m%d%H%M%S}"
+        )
+        self.dump_raw(name, "requisition", requisition)
+        self.state.links[name] = {
+            "institution_id": institution_id,
+            "requisition_id": requisition["id"],
+            "access_valid_for_days": access_days,
+            "max_historical_days": history_days,
+            "status": requisition["status"],
+            "link": requisition["link"],
+            "created": self.now().isoformat(),
+            "expires": None,
+            "accounts": {},
+        }
+        self.state.save()
+        return requisition["link"]
+
+    def refresh(self, name: str) -> str:
+        """Poll a pending requisition; once linked, record its accounts and expiry."""
+        link = self.state.links[name]
+        if link["status"] == LINKED:
+            return LINKED
+        requisition = self.gc.requisition(link["requisition_id"])
+        self.dump_raw(name, "requisition", requisition)
+        link["status"] = requisition["status"]
+        if link["status"] == LINKED:
+            link["expires"] = (self.now() + timedelta(days=link["access_valid_for_days"])).isoformat()
+            for account_id in requisition["accounts"]:
+                details = self.gc.account_details(account_id)
+                self.dump_raw(name, f"{account_id}-details", details)
+                account = details["account"]
+                link["accounts"][account_id] = {
+                    "key": account_key(account, account_id),
+                    "currency": account.get("currency"),
+                    "name": account.get("name") or account.get("product"),
+                }
+        self.state.save()
+        return link["status"]
+
+    def days_left(self, name: str) -> int | None:
+        expires = self.state.links[name]["expires"]
+        if expires is None:
+            return None
+        return (datetime.fromisoformat(expires) - self.now()).days
+
+    def sync_link(self, name: str, full: bool = False) -> list[str]:
+        """Fetch transactions for every account of a link; return one summary line per account."""
+        status = self.refresh(name)
+        if status in DEAD:
+            raise LinkError(f"requisition status {status}, run `banklog link` again")
+        if status != LINKED:
+            raise LinkError(f"not linked yet (status {status}), finish consent at {self.state.links[name]['link']}")
+        days_left = self.days_left(name)
+        if days_left is not None and days_left < 0:
+            raise LinkError("consent expired, run `banklog link` again")
+
+        summary = []
+        for account_id, account in self.state.links[name]["accounts"].items():
+            date_from = None
+            latest = None if full else self.ledger.latest_date(name, account["key"])
+            if latest:
+                date_from = (date.fromisoformat(latest) - timedelta(days=LOOKBACK_DAYS)).isoformat()
+            data = self.gc.transactions(account_id, date_from)
+            self.dump_raw(name, f"{account_id}-transactions", data)
+            rows = [normalize(tx, SOURCE) for tx in data["transactions"]["booked"]]
+            added = self.ledger.add(name, account["key"], rows)
+            summary.append(f"{name}/{account['key']}: +{added} (from {date_from or 'start'})")
+        return summary
+
+    def sync_all(self) -> tuple[list[str], list[str], list[str]]:
+        """Sync every link; return (summary, warnings, errors)."""
+        summary, warnings, errors = [], [], []
+        for name in sorted(self.state.links):
+            try:
+                summary.extend(self.sync_link(name))
+            except Exception as e:
+                errors.append(f"{name}: {e}")
+                continue
+            days_left = self.days_left(name)
+            if days_left is not None and days_left <= EXPIRY_WARNING_DAYS:
+                warnings.append(f"{name}: consent expires in {days_left} days, run `banklog link` again")
+        return summary, warnings, errors
