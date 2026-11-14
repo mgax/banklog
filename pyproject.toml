@@ -4,7 +4,10 @@ version = "0.1.0"
 description = "Download bank transactions daily into a git-tracked JSONL ledger"
 readme = "README.md"
 requires-python = ">=3.12"
-dependencies = ["httpx>=0.28"]
+dependencies = [
+    "click>=8.5.1",
+    "httpx>=0.28",
+]
 
 [project.scripts]
 banklog = "banklog.cli:main"
