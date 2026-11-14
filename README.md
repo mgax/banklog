@@ -11,7 +11,9 @@ cp secrets.example.toml secrets.toml   # fill in GoCardless secret_id / secret_k
 chmod 600 secrets.toml
 ```
 
-Environment variables:
+Environment variables (the `justfile` sets them, defaulting to paths next to it;
+`just link`, `just sync`, `just status`, `just test` and `just lint` wrap the
+commands below):
 
 - `BANKLOG_SECRETS` – path to `secrets.toml` (default `./secrets.toml`)
 - `BANKLOG_DATA` – data directory (default `./data`), containing:
