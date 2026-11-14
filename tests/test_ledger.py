@@ -41,9 +41,15 @@ def test_normalize_picks_counterparty_by_direction():
 
 def test_add_splits_by_year_and_sorts(tmp_path):
     ledger = Ledger(tmp_path)
-    added = ledger.add("bank", "RO49", rows(
-        tx("2026-01-02", "-2"), tx("2025-12-31", "-1"), tx("2026-01-01", "-3"),
-    ))
+    added = ledger.add(
+        "bank",
+        "RO49",
+        rows(
+            tx("2026-01-02", "-2"),
+            tx("2025-12-31", "-1"),
+            tx("2026-01-01", "-3"),
+        ),
+    )
     assert added == 3
     assert [r["date"] for r in read(tmp_path / "bank/RO49/2026.jsonl")] == ["2026-01-01", "2026-01-02"]
     assert [r["date"] for r in read(tmp_path / "bank/RO49/2025.jsonl")] == ["2025-12-31"]
@@ -67,5 +73,5 @@ def test_commit_only_when_changed(tmp_path):
     ledger.add("bank", "RO49", rows(tx("2026-01-01", "-1")))
     assert ledger.commit("first") is True
     assert ledger.commit("again") is False
-    log = subprocess.run(["git", "log", "--format=%s"], cwd=ledger.root, capture_output=True, text=True)
+    log = subprocess.run(["git", "log", "--format=%s"], cwd=ledger.root, capture_output=True, text=True, check=True)
     assert log.stdout.splitlines() == ["first"]

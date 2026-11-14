@@ -24,12 +24,8 @@ class GoCardless:
             self._token = self._post_unauthenticated(
                 "token/new/", {"secret_id": self.secret_id, "secret_key": self.secret_key}
             )["access"]
-        resp = self.client.request(
-            method, path, headers={"Authorization": f"Bearer {self._token}"}, **kwargs
-        )
-        self.last_ratelimit = {
-            k: v for k, v in resp.headers.items() if "ratelimit" in k.lower()
-        }
+        resp = self.client.request(method, path, headers={"Authorization": f"Bearer {self._token}"}, **kwargs)
+        self.last_ratelimit = {k: v for k, v in resp.headers.items() if "ratelimit" in k.lower()}
         return self._check(method, path, resp)
 
     def _post_unauthenticated(self, path: str, body: dict) -> dict:
@@ -45,25 +41,29 @@ class GoCardless:
     def institution(self, institution_id: str) -> dict:
         return self._request("GET", f"institutions/{institution_id}/")
 
-    def create_agreement(
-        self, institution_id: str, max_historical_days: int, access_valid_for_days: int
-    ) -> dict:
-        return self._request("POST", "agreements/enduser/", json={
-            "institution_id": institution_id,
-            "max_historical_days": max_historical_days,
-            "access_valid_for_days": access_valid_for_days,
-            "access_scope": ["balances", "details", "transactions"],
-        })
+    def create_agreement(self, institution_id: str, max_historical_days: int, access_valid_for_days: int) -> dict:
+        return self._request(
+            "POST",
+            "agreements/enduser/",
+            json={
+                "institution_id": institution_id,
+                "max_historical_days": max_historical_days,
+                "access_valid_for_days": access_valid_for_days,
+                "access_scope": ["balances", "details", "transactions"],
+            },
+        )
 
-    def create_requisition(
-        self, institution_id: str, agreement_id: str, redirect: str, reference: str
-    ) -> dict:
-        return self._request("POST", "requisitions/", json={
-            "institution_id": institution_id,
-            "agreement": agreement_id,
-            "redirect": redirect,
-            "reference": reference,
-        })
+    def create_requisition(self, institution_id: str, agreement_id: str, redirect: str, reference: str) -> dict:
+        return self._request(
+            "POST",
+            "requisitions/",
+            json={
+                "institution_id": institution_id,
+                "agreement": agreement_id,
+                "redirect": redirect,
+                "reference": reference,
+            },
+        )
 
     def requisition(self, requisition_id: str) -> dict:
         return self._request("GET", f"requisitions/{requisition_id}/")

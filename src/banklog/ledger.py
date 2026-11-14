@@ -106,7 +106,7 @@ class Ledger:
 
             new = []
             for key, candidates in by_key.items():
-                new.extend(candidates[have[key]:])
+                new.extend(candidates[have[key] :])
             if not new:
                 continue
 
@@ -128,10 +128,13 @@ class Ledger:
         """Commit all changes; return False if there was nothing to commit."""
         self.ensure_repo()
         self._git("add", "--all")
-        if subprocess.run(["git", "diff", "--cached", "--quiet"], cwd=self.root).returncode == 0:
+        if subprocess.run(["git", "diff", "--cached", "--quiet"], cwd=self.root, check=False).returncode == 0:
             return False
         identity = []
-        if subprocess.run(["git", "config", "user.email"], cwd=self.root, capture_output=True).returncode != 0:
+        if (
+            subprocess.run(["git", "config", "user.email"], cwd=self.root, capture_output=True, check=False).returncode
+            != 0
+        ):
             identity = ["-c", "user.name=banklog", "-c", "user.email=banklog@localhost"]
         self._git(*identity, "commit", "--quiet", "--message", message)
         return True

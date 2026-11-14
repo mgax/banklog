@@ -1,5 +1,5 @@
 import json
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 
 import httpx
 import pytest
@@ -26,24 +26,35 @@ class FakeGoCardless:
     def handle(self, request: httpx.Request) -> httpx.Response:
         self.requests.append(request)
         path = request.url.path.removeprefix("/api/v2/")
-        body = json.loads(request.content) if request.content else None
         if path == "token/new/":
             return httpx.Response(200, json={"access": "tok", "refresh": "ref"})
         assert request.headers["Authorization"] == "Bearer tok"
         if path == "institutions/BANK_RO/":
-            return httpx.Response(200, json={
-                "id": "BANK_RO", "transaction_total_days": "730", "max_access_valid_for_days": "180",
-            })
+            return httpx.Response(
+                200,
+                json={
+                    "id": "BANK_RO",
+                    "transaction_total_days": "730",
+                    "max_access_valid_for_days": "180",
+                },
+            )
         if path == "agreements/enduser/":
+            body = json.loads(request.content)
             assert body["max_historical_days"] == 730
             assert body["access_valid_for_days"] == 180
             return httpx.Response(201, json={"id": "agr-1"})
         if path == "requisitions/":
             requisition_id = f"req-{len(self.requisitions) + 1}"
             self.requisitions[requisition_id] = "CR"
-            return httpx.Response(201, json={
-                "id": requisition_id, "status": "CR", "link": f"https://consent/{requisition_id}", "accounts": [],
-            })
+            return httpx.Response(
+                201,
+                json={
+                    "id": requisition_id,
+                    "status": "CR",
+                    "link": f"https://consent/{requisition_id}",
+                    "accounts": [],
+                },
+            )
         if path.startswith("requisitions/"):
             requisition_id = path.split("/")[1]
             status = self.requisitions[requisition_id]
@@ -57,7 +68,8 @@ class FakeGoCardless:
             date_from = request.url.params.get("date_from", "0000-00-00")
             booked = [t for t in self.booked if t["bookingDate"] >= date_from]
             return httpx.Response(
-                200, json={"transactions": {"booked": booked, "pending": []}},
+                200,
+                json={"transactions": {"booked": booked, "pending": []}},
                 headers={"HTTP_X_RATELIMIT_ACCOUNT_SUCCESS_REMAINING": "3"},
             )
         raise AssertionError(f"unexpected request {request.method} {path}")
@@ -69,7 +81,7 @@ def tx(id, date, amount):
 
 @pytest.fixture
 def clock():
-    return {"now": datetime(2026, 11, 13, 8, 0, tzinfo=timezone.utc)}
+    return {"now": datetime(2026, 11, 13, 8, 0, tzinfo=UTC)}
 
 
 @pytest.fixture
@@ -83,8 +95,11 @@ def syncer(tmp_path, fake, clock):
     ledger = Ledger(tmp_path / "ledger")
     ledger.ensure_repo()
     return Syncer(
-        GoCardless("id", "key", client), State(tmp_path / "state.json"), ledger,
-        tmp_path / "raw", now=lambda: clock["now"],
+        GoCardless("id", "key", client),
+        State(tmp_path / "state.json"),
+        ledger,
+        tmp_path / "raw",
+        now=lambda: clock["now"],
     )
 
 

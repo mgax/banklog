@@ -1,5 +1,5 @@
 import json
-from datetime import date, datetime, timedelta, timezone
+from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 
 from .gocardless import GoCardless
@@ -35,7 +35,7 @@ class Syncer:
         self.state = state
         self.ledger = ledger
         self.raw_dir = raw_dir
-        self.now = now or (lambda: datetime.now(timezone.utc))
+        self.now = now or (lambda: datetime.now(UTC))
 
     def dump_raw(self, bank: str, label: str, data: dict) -> None:
         path = self.raw_dir / safe_name(bank) / f"{self.now():%Y%m%dT%H%M%S}-{safe_name(label)}.json"
@@ -122,7 +122,7 @@ class Syncer:
         for name in sorted(self.state.links):
             try:
                 summary.extend(self.sync_link(name))
-            except Exception as e:
+            except Exception as e:  # noqa: BLE001 - one failing bank must not stop the others
                 errors.append(f"{name}: {e}")
                 continue
             days_left = self.days_left(name)

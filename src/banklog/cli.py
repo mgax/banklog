@@ -52,8 +52,12 @@ def main():
 @main.command()
 @click.argument("name")
 @click.argument("institution_id")
-@click.option("--redirect", default="https://localhost/banklog-linked", show_default=True,
-              help="Where the bank sends you after consent; any URL works.")
+@click.option(
+    "--redirect",
+    default="https://localhost/banklog-linked",
+    show_default=True,
+    help="Where the bank sends you after consent; any URL works.",
+)
 def link(name, institution_id, redirect):
     """Link (or re-link) a bank and backfill its full history.
 

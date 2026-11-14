@@ -52,8 +52,10 @@ systemctl --user enable --now banklog.timer
 loginctl enable-linger "$USER"   # run without being logged in
 ```
 
-## Tests
+## Development
 
 ```sh
 uv run pytest
+uv run prek install          # once: ruff check, ruff format and ty on every commit
+uv run prek run --all-files
 ```
