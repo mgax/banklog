@@ -30,7 +30,9 @@ uv run banklog status
 `link` requests the maximum history the bank allows and backfills it right after
 consent, because many banks only release more than 90 days of history immediately
 after authentication. Running `link` again with the same name re-authorizes the
-bank; the ledger is keyed by IBAN so history continues in the same files.
+bank; the ledger is keyed by IBAN so history continues in the same files. The new
+link replaces the old one in `state.json` only once consent is complete, so an
+abandoned renewal leaves the existing link working.
 
 `sync` exits non-zero when any bank fails (expired consent, rate limit, ...) and
 warns on stderr 14 days before a consent expires.

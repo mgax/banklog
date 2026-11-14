@@ -22,7 +22,7 @@ def press_enter(message: str) -> None:
     click.prompt(message, default="", show_default=False, prompt_suffix="")
 
 
-def wait_and_backfill(syncer: Syncer, name: str, prompt=press_enter) -> int:
+def wait_and_backfill(syncer: Syncer, name: str, link: dict, prompt=press_enter) -> int:
     """Wait for the user to confirm consent, then fetch the full history straight away.
 
     Many banks only release history older than 90 days right after SCA,
@@ -30,13 +30,14 @@ def wait_and_backfill(syncer: Syncer, name: str, prompt=press_enter) -> int:
     """
     while True:
         prompt("Press Enter once you've given consent... ")
-        status = syncer.refresh(name)
+        status = syncer.check_link(name, link)
         if status == LINKED:
             break
         if status in DEAD:
             click.echo(f"{name}: giving up, requisition status {status}", err=True)
             return 1
         click.echo(f"Not linked yet (status {status}).")
+    syncer.complete_link(name, link)
     for line in syncer.sync_link(name, full=True):
         click.echo(line)
     syncer.ledger.commit(f"Link {name} ({date.today()})")
@@ -60,10 +61,10 @@ def link(name, institution_id, redirect):
     the GoCardless institution id, e.g. PROCREDIT_RO_MIROROBU.
     """
     syncer = make_syncer()
-    url = syncer.start_link(name, institution_id, redirect)
-    click.echo(f"Open this link to give consent, then come back here:\n\n  {url}\n")
-    click.echo("(Ctrl-C to stop; `banklog sync` will pick it up later, but may miss older history.)")
-    sys.exit(wait_and_backfill(syncer, name))
+    pending = syncer.start_link(name, institution_id, redirect)
+    click.echo(f"Open this link to give consent, then come back here:\n\n  {pending['link']}\n")
+    click.echo("(Ctrl-C to abandon; an existing link with this name stays as it is.)")
+    sys.exit(wait_and_backfill(syncer, name, pending))
 
 
 @main.command()

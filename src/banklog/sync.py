@@ -42,8 +42,12 @@ class Syncer:
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(json.dumps(data, indent=2) + "\n")
 
-    def start_link(self, name: str, institution_id: str, redirect: str) -> str:
-        """Create an agreement for the maximum history and access period; return the consent URL."""
+    def start_link(self, name: str, institution_id: str, redirect: str) -> dict:
+        """Create an agreement for the maximum history and access period; return the pending link.
+
+        The pending link is not saved to state until consent is complete, so an
+        abandoned renewal leaves the existing link in place.
+        """
         institution = self.gc.institution(institution_id)
         history_days = int(institution["transaction_total_days"])
         access_days = int(institution.get("max_access_valid_for_days") or DEFAULT_ACCESS_DAYS)
@@ -52,7 +56,7 @@ class Syncer:
             institution_id, agreement["id"], redirect, f"{name}-{self.now():%Y%m%d%H%M%S}"
         )
         self.dump_raw(name, "requisition", requisition)
-        self.state.links[name] = {
+        return {
             "institution_id": institution_id,
             "requisition_id": requisition["id"],
             "access_valid_for_days": access_days,
@@ -63,14 +67,9 @@ class Syncer:
             "expires": None,
             "accounts": {},
         }
-        self.state.save()
-        return requisition["link"]
 
-    def refresh(self, name: str) -> str:
-        """Poll a pending requisition; once linked, record its accounts and expiry."""
-        link = self.state.links[name]
-        if link["status"] == LINKED:
-            return LINKED
+    def check_link(self, name: str, link: dict) -> str:
+        """Check a pending link's requisition; once linked, record its accounts and expiry."""
         requisition = self.gc.requisition(link["requisition_id"])
         self.dump_raw(name, "requisition", requisition)
         link["status"] = requisition["status"]
@@ -85,8 +84,12 @@ class Syncer:
                     "currency": account.get("currency"),
                     "name": account.get("name") or account.get("product"),
                 }
-        self.state.save()
         return link["status"]
+
+    def complete_link(self, name: str, link: dict) -> None:
+        """Save a linked link, replacing any previous link with the same name."""
+        self.state.links[name] = link
+        self.state.save()
 
     def days_left(self, name: str) -> int | None:
         expires = self.state.links[name]["expires"]
@@ -96,11 +99,6 @@ class Syncer:
 
     def sync_link(self, name: str, full: bool = False) -> list[str]:
         """Fetch transactions for every account of a link; return one summary line per account."""
-        status = self.refresh(name)
-        if status in DEAD:
-            raise LinkError(f"requisition status {status}, run `banklog link` again")
-        if status != LINKED:
-            raise LinkError(f"not linked yet (status {status}), finish consent at {self.state.links[name]['link']}")
         days_left = self.days_left(name)
         if days_left is not None and days_left < 0:
             raise LinkError("consent expired, run `banklog link` again")

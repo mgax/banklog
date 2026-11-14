@@ -18,7 +18,7 @@ class FakeGoCardless:
     """Minimal stand-in for the Bank Account Data API."""
 
     def __init__(self):
-        self.requisition_status = "CR"
+        self.requisitions = {}  # requisition id -> status
         self.booked = []
         self.requests = []
         self.rate_limited = False
@@ -39,10 +39,16 @@ class FakeGoCardless:
             assert body["access_valid_for_days"] == 180
             return httpx.Response(201, json={"id": "agr-1"})
         if path == "requisitions/":
-            return httpx.Response(201, json={"id": "req-1", "status": "CR", "link": "https://consent", "accounts": []})
-        if path == "requisitions/req-1/":
-            accounts = [ACCOUNT_ID] if self.requisition_status == "LN" else []
-            return httpx.Response(200, json={"id": "req-1", "status": self.requisition_status, "accounts": accounts})
+            requisition_id = f"req-{len(self.requisitions) + 1}"
+            self.requisitions[requisition_id] = "CR"
+            return httpx.Response(201, json={
+                "id": requisition_id, "status": "CR", "link": f"https://consent/{requisition_id}", "accounts": [],
+            })
+        if path.startswith("requisitions/"):
+            requisition_id = path.split("/")[1]
+            status = self.requisitions[requisition_id]
+            accounts = [ACCOUNT_ID] if status == "LN" else []
+            return httpx.Response(200, json={"id": requisition_id, "status": status, "accounts": accounts})
         if path == f"accounts/{ACCOUNT_ID}/details/":
             return httpx.Response(200, json={"account": {"iban": IBAN, "currency": "RON", "name": "Current"}})
         if path == f"accounts/{ACCOUNT_ID}/transactions/":
@@ -82,23 +88,34 @@ def syncer(tmp_path, fake, clock):
     )
 
 
+def link_bank(syncer, fake):
+    """Run the link flow with immediate consent, without the backfill."""
+    pending = syncer.start_link("bank", "BANK_RO", "https://localhost")
+    fake.requisitions[pending["requisition_id"]] = "LN"
+    assert syncer.check_link("bank", pending) == "LN"
+    syncer.complete_link("bank", pending)
+    return pending
+
+
 def transaction_requests(fake):
     return [r for r in fake.requests if r.url.path.endswith("/transactions/")]
 
 
 def test_link_backfills_full_history_and_commits(syncer, fake, tmp_path):
     fake.booked = [tx("t1", "2024-12-01", "-10"), tx("t2", "2026-11-01", "250")]
-    assert syncer.start_link("bank", "BANK_RO", "https://localhost") == "https://consent"
+    pending = syncer.start_link("bank", "BANK_RO", "https://localhost")
+    assert pending["link"] == "https://consent/req-1"
 
     presses = []
 
     def press_enter(_message):
         # First press is too early; consent is given before the second.
         presses.append(_message)
+        assert not (tmp_path / "state.json").exists()
         if len(presses) == 2:
-            fake.requisition_status = "LN"
+            fake.requisitions["req-1"] = "LN"
 
-    assert wait_and_backfill(syncer, "bank", prompt=press_enter) == 0
+    assert wait_and_backfill(syncer, "bank", pending, prompt=press_enter) == 0
     assert len(presses) == 2
     assert "date_from" not in transaction_requests(fake)[-1].url.params
     assert (tmp_path / f"ledger/bank/{IBAN}/2024.jsonl").exists()
@@ -110,10 +127,24 @@ def test_link_backfills_full_history_and_commits(syncer, fake, tmp_path):
     assert state.links["bank"]["expires"].startswith("2027-05-12")
 
 
+def test_renewal_replaces_link_only_when_complete(syncer, fake, tmp_path):
+    link_bank(syncer, fake)
+
+    # Abandoned renewal (rejected at the bank): the old link stays in place.
+    pending = syncer.start_link("bank", "BANK_RO", "https://localhost")
+    fake.requisitions[pending["requisition_id"]] = "RJ"
+    assert wait_and_backfill(syncer, "bank", pending, prompt=lambda _: None) == 1
+    assert State(tmp_path / "state.json").links["bank"]["requisition_id"] == "req-1"
+    _, _, errors = syncer.sync_all()
+    assert errors == []
+
+    link_bank(syncer, fake)
+    assert State(tmp_path / "state.json").links["bank"]["requisition_id"] == "req-3"
+
+
 def test_daily_sync_uses_lookback_and_dedups(syncer, fake, clock):
     fake.booked = [tx("t1", "2026-11-01", "-10")]
-    syncer.start_link("bank", "BANK_RO", "https://localhost")
-    fake.requisition_status = "LN"
+    link_bank(syncer, fake)
     syncer.sync_link("bank", full=True)
 
     fake.booked.append(tx("t2", "2026-11-12", "-20"))
@@ -127,9 +158,7 @@ def test_daily_sync_uses_lookback_and_dedups(syncer, fake, clock):
 
 
 def test_warns_before_expiry_and_fails_after(syncer, fake, clock):
-    syncer.start_link("bank", "BANK_RO", "https://localhost")
-    fake.requisition_status = "LN"
-    syncer.refresh("bank")
+    link_bank(syncer, fake)
 
     clock["now"] += timedelta(days=170)
     _, warnings, errors = syncer.sync_all()
@@ -141,12 +170,8 @@ def test_warns_before_expiry_and_fails_after(syncer, fake, clock):
     assert errors == ["bank: consent expired, run `banklog link` again"]
 
 
-def test_pending_and_failing_links_are_errors(syncer, fake):
-    syncer.start_link("bank", "BANK_RO", "https://localhost")
-    _, _, errors = syncer.sync_all()
-    assert errors == ["bank: not linked yet (status CR), finish consent at https://consent"]
-
-    fake.requisition_status = "LN"
+def test_rate_limit_is_an_error(syncer, fake):
+    link_bank(syncer, fake)
     fake.rate_limited = True
     _, _, errors = syncer.sync_all()
     assert len(errors) == 1 and "rate limited" in errors[0]
