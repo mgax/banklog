@@ -90,10 +90,16 @@ def test_link_backfills_full_history_and_commits(syncer, fake, tmp_path):
     fake.booked = [tx("t1", "2024-12-01", "-10"), tx("t2", "2026-11-01", "250")]
     assert syncer.start_link("bank", "BANK_RO", "https://localhost") == "https://consent"
 
-    def give_consent(_seconds):
-        fake.requisition_status = "LN"
+    presses = []
 
-    assert wait_and_backfill(syncer, "bank", sleep=give_consent) == 0
+    def press_enter(_message):
+        # First press is too early; consent is given before the second.
+        presses.append(_message)
+        if len(presses) == 2:
+            fake.requisition_status = "LN"
+
+    assert wait_and_backfill(syncer, "bank", prompt=press_enter) == 0
+    assert len(presses) == 2
     assert "date_from" not in transaction_requests(fake)[-1].url.params
     assert (tmp_path / f"ledger/bank/{IBAN}/2024.jsonl").exists()
     assert (tmp_path / f"ledger/bank/{IBAN}/2026.jsonl").exists()

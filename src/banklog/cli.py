@@ -1,6 +1,5 @@
 import argparse
 import sys
-import time
 from datetime import date
 
 from .config import load_config
@@ -8,10 +7,6 @@ from .gocardless import GoCardless
 from .ledger import Ledger
 from .state import State
 from .sync import DEAD, LINKED, Syncer
-
-POLL_SECONDS = 5
-POLL_TIMEOUT_SECONDS = 30 * 60
-
 
 def make_syncer() -> Syncer:
     config = load_config()
@@ -21,18 +16,21 @@ def make_syncer() -> Syncer:
     return Syncer(gc, State(config.state_path), ledger, config.raw_dir)
 
 
-def wait_and_backfill(syncer: Syncer, name: str, sleep=time.sleep) -> int:
-    """Poll until consent is given, then fetch the full history straight away.
+def wait_and_backfill(syncer: Syncer, name: str, prompt=input) -> int:
+    """Wait for the user to confirm consent, then fetch the full history straight away.
 
     Many banks only release history older than 90 days right after SCA,
     so the backfill can't wait for the next scheduled sync.
     """
-    deadline = time.monotonic() + POLL_TIMEOUT_SECONDS
-    while (status := syncer.refresh(name)) != LINKED:
-        if status in DEAD or time.monotonic() > deadline:
+    while True:
+        prompt("Press Enter once you've given consent... ")
+        status = syncer.refresh(name)
+        if status == LINKED:
+            break
+        if status in DEAD:
             print(f"{name}: giving up, requisition status {status}", file=sys.stderr)
             return 1
-        sleep(POLL_SECONDS)
+        print(f"Not linked yet (status {status}).")
     for line in syncer.sync_link(name, full=True):
         print(line)
     syncer.ledger.commit(f"Link {name} ({date.today()})")
@@ -43,7 +41,7 @@ def cmd_link(args) -> int:
     syncer = make_syncer()
     url = syncer.start_link(args.name, args.institution_id, args.redirect)
     print(f"Open this link to give consent, then come back here:\n\n  {url}\n")
-    print("Waiting for consent (Ctrl-C to stop; `banklog sync` will pick it up later)...")
+    print("(Ctrl-C to stop; `banklog sync` will pick it up later, but may miss older history.)")
     return wait_and_backfill(syncer, args.name)
 
 
