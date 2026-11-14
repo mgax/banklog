@@ -20,7 +20,7 @@ def make_syncer() -> Syncer:
     config = load_config()
     ledger = Ledger(config.ledger_dir)
     ledger.ensure_repo()
-    return Syncer(make_gocardless(), State(config.state_path), ledger, config.raw_dir)
+    return Syncer(make_gocardless(), State(config.state_path), ledger, config.raw_dir, echo=click.echo)
 
 
 def save_ledger(ledger: Ledger, message: str) -> bool:
@@ -57,8 +57,7 @@ def wait_and_backfill(syncer: Syncer, name: str, link: dict, prompt=press_enter)
             return 1
         click.echo(f"Not linked yet (status {status}).")
     syncer.complete_link(name, link)
-    for line in syncer.sync_link(name, full=True):
-        click.echo(line)
+    syncer.sync_link(name, full=True)
     return 0 if save_ledger(syncer.ledger, f"Link {name} ({date.today()})") else 1
 
 
@@ -94,12 +93,8 @@ def sync():
     """Fetch recent transactions for all linked banks."""
     syncer = make_syncer()
     summary, warnings, errors = syncer.sync_all()
-    for line in summary:
-        click.echo(line)
     for line in warnings:
         click.echo(f"WARNING: {line}", err=True)
-    for line in errors:
-        click.echo(f"ERROR: {line}", err=True)
     pushed = save_ledger(syncer.ledger, f"Sync {date.today()}\n\n" + "\n".join(summary) + "\n")
     sys.exit(1 if errors or not pushed else 0)
 

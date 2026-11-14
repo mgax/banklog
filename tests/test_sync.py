@@ -207,3 +207,16 @@ def test_rate_limit_is_an_error(syncer, fake):
 
 def test_institutions_by_country(syncer):
     assert [i["id"] for i in syncer.gc.institutions("ro")] == ["BANK_RO", "LIBRA_INTERNET_BANK_BRELROBU"]
+
+
+def test_progress_is_echoed_as_it_happens(syncer, fake):
+    link_bank(syncer, fake)
+    echoed = []
+    syncer.echo = lambda message, err=False: echoed.append((message, err))
+    syncer.sync_all()
+    assert echoed == [(f"bank/{IBAN}: +0 (from start)", False)]
+
+    fake.rate_limited = True
+    echoed.clear()
+    syncer.sync_all()
+    assert len(echoed) == 1 and echoed[0][0].startswith("ERROR: bank: ") and echoed[0][1] is True

@@ -30,12 +30,14 @@ def account_key(details: dict, account_id: str) -> str:
 
 
 class Syncer:
-    def __init__(self, gc: GoCardless, state: State, ledger: Ledger, raw_dir: Path, now=None):
+    def __init__(self, gc: GoCardless, state: State, ledger: Ledger, raw_dir: Path, now=None, echo=None):
         self.gc = gc
         self.state = state
         self.ledger = ledger
         self.raw_dir = raw_dir
         self.now = now or (lambda: datetime.now(UTC))
+        # Progress output, called as echo(message, err=False); click.echo in the CLI.
+        self.echo = echo or (lambda message, err=False: None)
 
     def dump_raw(self, bank: str, label: str, data: dict) -> None:
         path = self.raw_dir / safe_name(bank) / f"{self.now():%Y%m%dT%H%M%S}-{safe_name(label)}.json"
@@ -98,7 +100,7 @@ class Syncer:
         return (datetime.fromisoformat(expires) - self.now()).days
 
     def sync_link(self, name: str, full: bool = False) -> list[str]:
-        """Fetch transactions for every account of a link; return one summary line per account."""
+        """Fetch transactions for every account of a link, echoing and returning one summary line per account."""
         days_left = self.days_left(name)
         if days_left is not None and days_left < 0:
             raise LinkError("consent expired, run `banklog link` again")
@@ -113,17 +115,20 @@ class Syncer:
             self.dump_raw(name, f"{account_id}-transactions", data)
             rows = [normalize(tx, SOURCE) for tx in data["transactions"]["booked"]]
             added = self.ledger.add(name, account["key"], rows)
-            summary.append(f"{name}/{account['key']}: +{added} (from {date_from or 'start'})")
+            line = f"{name}/{account['key']}: +{added} (from {date_from or 'start'})"
+            self.echo(line)
+            summary.append(line)
         return summary
 
     def sync_all(self) -> tuple[list[str], list[str], list[str]]:
-        """Sync every link; return (summary, warnings, errors)."""
+        """Sync every link, echoing progress and errors as they happen; return (summary, warnings, errors)."""
         summary, warnings, errors = [], [], []
         for name in sorted(self.state.links):
             try:
                 summary.extend(self.sync_link(name))
             except Exception as e:  # noqa: BLE001 - one failing bank must not stop the others
                 errors.append(f"{name}: {e}")
+                self.echo(f"ERROR: {errors[-1]}", err=True)
                 continue
             days_left = self.days_left(name)
             if days_left is not None and days_left <= EXPIRY_WARNING_DAYS:
