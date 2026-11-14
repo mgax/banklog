@@ -29,6 +29,19 @@ class FakeGoCardless:
         if path == "token/new/":
             return httpx.Response(200, json={"access": "tok", "refresh": "ref"})
         assert request.headers["Authorization"] == "Bearer tok"
+        if path == "institutions/":
+            assert request.url.params["country"] == "ro"
+            return httpx.Response(
+                200,
+                json=[
+                    {"id": "BANK_RO", "name": "Bank", "transaction_total_days": "730"},
+                    {
+                        "id": "LIBRA_INTERNET_BANK_BRELROBU",
+                        "name": "Libra Internet Bank",
+                        "transaction_total_days": "540",
+                    },
+                ],
+            )
         if path == "institutions/BANK_RO/":
             return httpx.Response(
                 200,
@@ -190,3 +203,7 @@ def test_rate_limit_is_an_error(syncer, fake):
     fake.rate_limited = True
     _, _, errors = syncer.sync_all()
     assert len(errors) == 1 and "rate limited" in errors[0]
+
+
+def test_institutions_by_country(syncer):
+    assert [i["id"] for i in syncer.gc.institutions("ro")] == ["BANK_RO", "LIBRA_INTERNET_BANK_BRELROBU"]

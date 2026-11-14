@@ -10,12 +10,16 @@ from .state import State
 from .sync import DEAD, LINKED, Syncer
 
 
+def make_gocardless() -> GoCardless:
+    secrets = load_config().secrets["gocardless"]
+    return GoCardless(secrets["secret_id"], secrets["secret_key"])
+
+
 def make_syncer() -> Syncer:
     config = load_config()
-    gc = GoCardless(config.secrets["gocardless"]["secret_id"], config.secrets["gocardless"]["secret_key"])
     ledger = Ledger(config.ledger_dir)
     ledger.ensure_repo()
-    return Syncer(gc, State(config.state_path), ledger, config.raw_dir)
+    return Syncer(make_gocardless(), State(config.state_path), ledger, config.raw_dir)
 
 
 def press_enter(message: str) -> None:
@@ -97,3 +101,11 @@ def status():
         click.echo(f"{name}: {link['institution_id']} status={link['status']} expires={link['expires'] or '-'}")
         for account in link["accounts"].values():
             click.echo(f"  {account['key']} {account['currency'] or ''} {account['name'] or ''}".rstrip())
+
+
+@main.command()
+@click.argument("country")
+def institutions(country):
+    """List GoCardless institution ids for a COUNTRY code (e.g. ro)."""
+    for institution in make_gocardless().institutions(country):
+        click.echo(f"{institution['id']}\t{institution['name']}\t{institution['transaction_total_days']} days")

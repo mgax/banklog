@@ -1,3 +1,5 @@
+from typing import Any
+
 import httpx
 
 BASE_URL = "https://bankaccountdata.gocardless.com/api/v2/"
@@ -19,7 +21,7 @@ class GoCardless:
         self._token: str | None = None
         self.last_ratelimit: dict[str, str] = {}
 
-    def _request(self, method: str, path: str, **kwargs) -> dict:
+    def _request(self, method: str, path: str, **kwargs) -> Any:
         if self._token is None:
             self._token = self._post_unauthenticated(
                 "token/new/", {"secret_id": self.secret_id, "secret_key": self.secret_key}
@@ -31,12 +33,15 @@ class GoCardless:
     def _post_unauthenticated(self, path: str, body: dict) -> dict:
         return self._check("POST", path, self.client.post(path, json=body))
 
-    def _check(self, method: str, path: str, resp: httpx.Response) -> dict:
+    def _check(self, method: str, path: str, resp: httpx.Response) -> Any:
         if resp.status_code == 429:
             raise RateLimited(f"{method} {path}: rate limited: {resp.text}")
         if resp.is_error:
             raise GoCardlessError(f"{method} {path}: HTTP {resp.status_code}: {resp.text}")
         return resp.json()
+
+    def institutions(self, country: str) -> list[dict]:
+        return self._request("GET", "institutions/", params={"country": country})
 
     def institution(self, institution_id: str) -> dict:
         return self._request("GET", f"institutions/{institution_id}/")
