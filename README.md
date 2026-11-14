@@ -18,6 +18,7 @@ commands below):
 - `BANKLOG_SECRETS` – path to `secrets.toml` (default `./secrets.toml`)
 - `BANKLOG_DATA` – data directory (default `./data`), containing:
   - `ledger/` – git repo, `<bank>/<account>/<year>.jsonl`, committed after each update
+    and pushed if it has a remote (with an upstream branch set)
   - `raw/` – every API response, unversioned, for inspection
   - `state.json` – bank links (requisitions), accounts and consent expiry
 

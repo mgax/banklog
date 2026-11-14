@@ -1,6 +1,7 @@
 import json
 import subprocess
 
+from banklog.cli import save_ledger
 from banklog.ledger import Ledger, dedup_key, normalize
 
 
@@ -75,3 +76,43 @@ def test_commit_only_when_changed(tmp_path):
     assert ledger.commit("again") is False
     log = subprocess.run(["git", "log", "--format=%s"], cwd=ledger.root, capture_output=True, text=True, check=True)
     assert log.stdout.splitlines() == ["first"]
+
+
+def git(cwd, *args):
+    return subprocess.run(["git", *args], cwd=cwd, capture_output=True, text=True, check=True).stdout
+
+
+def test_push_without_remote_does_nothing(tmp_path):
+    ledger = Ledger(tmp_path / "ledger")
+    ledger.ensure_repo()
+    assert ledger.push() is False
+
+
+def test_save_ledger_pushes_to_remote(tmp_path):
+    remote = tmp_path / "remote.git"
+    git(tmp_path, "init", "--quiet", "--bare", str(remote))
+    ledger = Ledger(tmp_path / "ledger")
+    ledger.ensure_repo()
+    ledger.add("bank", "RO49", rows(tx("2026-01-01", "-1")))
+    ledger.commit("first")
+    git(ledger.root, "remote", "add", "origin", str(remote))
+    git(ledger.root, "push", "--quiet", "--set-upstream", "origin", "HEAD")
+
+    ledger.add("bank", "RO49", rows(tx("2026-01-02", "-2")))
+    assert save_ledger(ledger, "second") is True
+    assert git(remote, "log", "--format=%s").splitlines() == ["second", "first"]
+
+    assert save_ledger(ledger, "nothing changed") is True
+
+
+def test_save_ledger_reports_failed_push(tmp_path):
+    ledger = Ledger(tmp_path / "ledger")
+    ledger.ensure_repo()
+    ledger.add("bank", "RO49", rows(tx("2026-01-01", "-1")))
+    ledger.commit("first")
+    git(ledger.root, "remote", "add", "origin", str(tmp_path / "missing.git"))
+    git(ledger.root, "config", "branch." + git(ledger.root, "branch", "--show-current").strip() + ".remote", "origin")
+
+    ledger.add("bank", "RO49", rows(tx("2026-01-02", "-2")))
+    assert save_ledger(ledger, "second") is False
+    assert git(ledger.root, "log", "--format=%s").splitlines() == ["second", "first"]

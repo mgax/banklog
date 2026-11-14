@@ -138,3 +138,10 @@ class Ledger:
             identity = ["-c", "user.name=banklog", "-c", "user.email=banklog@localhost"]
         self._git(*identity, "commit", "--quiet", "--message", message)
         return True
+
+    def push(self) -> bool:
+        """Push to the upstream branch if the repo has a remote; return False if it has none."""
+        if not self._git("remote").stdout.strip():
+            return False
+        self._git("push", "--quiet")
+        return True

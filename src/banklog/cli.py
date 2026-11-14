@@ -1,3 +1,4 @@
+import subprocess
 import sys
 from datetime import date
 
@@ -22,6 +23,20 @@ def make_syncer() -> Syncer:
     return Syncer(make_gocardless(), State(config.state_path), ledger, config.raw_dir)
 
 
+def save_ledger(ledger: Ledger, message: str) -> bool:
+    """Commit ledger changes and push them if the repo has a remote; return False if the push failed."""
+    if not ledger.commit(message):
+        return True
+    click.echo("Committed ledger changes")
+    try:
+        if ledger.push():
+            click.echo("Pushed ledger")
+    except subprocess.CalledProcessError as e:
+        click.echo(f"ERROR: git push failed, will retry after the next commit: {e.stderr.strip()}", err=True)
+        return False
+    return True
+
+
 def press_enter(message: str) -> None:
     click.prompt(message, default="", show_default=False, prompt_suffix="")
 
@@ -44,8 +59,7 @@ def wait_and_backfill(syncer: Syncer, name: str, link: dict, prompt=press_enter)
     syncer.complete_link(name, link)
     for line in syncer.sync_link(name, full=True):
         click.echo(line)
-    syncer.ledger.commit(f"Link {name} ({date.today()})")
-    return 0
+    return 0 if save_ledger(syncer.ledger, f"Link {name} ({date.today()})") else 1
 
 
 @click.group(help="Download bank transactions into a JSONL ledger")
@@ -86,9 +100,8 @@ def sync():
         click.echo(f"WARNING: {line}", err=True)
     for line in errors:
         click.echo(f"ERROR: {line}", err=True)
-    if syncer.ledger.commit(f"Sync {date.today()}\n\n" + "\n".join(summary) + "\n"):
-        click.echo("Committed ledger changes")
-    sys.exit(1 if errors else 0)
+    pushed = save_ledger(syncer.ledger, f"Sync {date.today()}\n\n" + "\n".join(summary) + "\n")
+    sys.exit(1 if errors or not pushed else 0)
 
 
 @main.command()
