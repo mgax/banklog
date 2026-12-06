@@ -67,6 +67,19 @@ def test_add_is_idempotent_and_keeps_identical_transactions(tmp_path):
     assert len(read(tmp_path / "bank/RO49/2026.jsonl")) == 3
 
 
+def test_add_keeps_every_transaction_sharing_an_id(tmp_path):
+    # Libra gives a payment and its fee the same transactionId.
+    ledger = Ledger(tmp_path)
+    payment = tx("2026-01-01", "-50", transactionId="FT1")
+    fee = tx("2026-01-02", "-2", "fee", transactionId="FT1")
+    assert ledger.add("bank", "RO49", rows(payment)) == 1
+    # A later fetch whose window only covers the fee.
+    assert ledger.add("bank", "RO49", rows(fee)) == 1
+    # A fetch with both, fee first, adds nothing.
+    assert ledger.add("bank", "RO49", rows(fee, payment)) == 0
+    assert sorted(r["amount"] for r in read(tmp_path / "bank/RO49/2026.jsonl")) == ["-2", "-50"]
+
+
 def test_commit_only_when_changed(tmp_path):
     ledger = Ledger(tmp_path / "ledger")
     ledger.ensure_repo()

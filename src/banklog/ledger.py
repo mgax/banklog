@@ -2,10 +2,13 @@
 
 Layout: <root>/<bank>/<account>/<year>.jsonl, rows sorted by date.
 
-Dedup works on a multiset of keys: if a fetch returns N rows with the same key
-for a given account, the ledger ends up with N such rows. That keeps genuinely
-identical transactions (same day, amount and description) when the bank gives
-no transaction id, because overlapping fetches return the same booked rows.
+Dedup matches rows on their key plus a hash of their content, as a multiset: if a
+fetch returns N identical rows for a given account, the ledger ends up with N such
+rows. That keeps genuinely identical transactions (same day, amount and description)
+when the bank gives no transaction id, because overlapping fetches return the same
+booked rows. Matching on content as well as the id matters because some banks give
+one id to several transactions (Libra: a payment and its fee; Wise: both legs of a
+transfer), and a fetch may return only some of them.
 """
 
 import hashlib
@@ -29,12 +32,20 @@ def transaction_date(tx: dict) -> str:
     raise ValueError(f"transaction has no date: {tx!r}")
 
 
+def content_hash(tx: dict) -> str:
+    stable = {k: v for k, v in tx.items() if k not in VOLATILE_FIELDS}
+    return hashlib.sha256(json.dumps(stable, sort_keys=True).encode()).hexdigest()[:24]
+
+
 def dedup_key(tx: dict) -> str:
     if tx.get("transactionId"):
         return "id:" + tx["transactionId"]
-    stable = {k: v for k, v in tx.items() if k not in VOLATILE_FIELDS}
-    digest = hashlib.sha256(json.dumps(stable, sort_keys=True).encode()).hexdigest()
-    return "hash:" + digest[:24]
+    return "hash:" + content_hash(tx)
+
+
+def match_key(row: dict) -> tuple[str, str]:
+    """What makes two ledger rows the same transaction."""
+    return row["key"], content_hash(row["raw"])
 
 
 def normalize(tx: dict, source: str) -> dict:
@@ -99,10 +110,10 @@ class Ledger:
         for year, incoming in by_year.items():
             path = self.account_dir(bank, account) / f"{year}.jsonl"
             existing = read_rows(path)
-            have = Counter(row["key"] for row in existing)
-            by_key: dict[str, list[dict]] = defaultdict(list)
+            have = Counter(match_key(row) for row in existing)
+            by_key: dict[tuple[str, str], list[dict]] = defaultdict(list)
             for row in incoming:
-                by_key[row["key"]].append(row)
+                by_key[match_key(row)].append(row)
 
             new = []
             for key, candidates in by_key.items():
