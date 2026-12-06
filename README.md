@@ -17,7 +17,7 @@ commands below):
 
 - `BANKLOG_SECRETS` – path to `secrets.toml` (default `./secrets.toml`)
 - `BANKLOG_DATA` – data directory (default `./data`), containing:
-  - `ledger/` – git repo, `<bank>/<account>/<year>.jsonl`, committed after each update
+  - `ledger/` – git repo, `<bank>/<IBAN>-<currency>/<year>.jsonl`, committed after each update
     and pushed if it has a remote (with an upstream branch set)
   - `raw/` – every API response, unversioned, for inspection
   - `state.json` – bank links (requisitions), accounts and consent expiry
@@ -33,7 +33,9 @@ uv run banklog status
 `link` requests the maximum history the bank allows and backfills it right after
 consent, because many banks only release more than 90 days of history immediately
 after authentication. Running `link` again with the same name re-authorizes the
-bank; the ledger is keyed by IBAN so history continues in the same files. The new
+bank; the ledger is keyed by IBAN and currency
+(e.g. `RO49AAAA1B31007593840000-RON`; Revolut shares one IBAN between currency wallets)
+so history continues in the same files. The new
 link replaces the old one in `state.json` only once consent is complete, so an
 abandoned renewal leaves the existing link working.
 

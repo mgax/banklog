@@ -8,10 +8,11 @@ from banklog.cli import wait_and_backfill
 from banklog.gocardless import BASE_URL, GoCardless
 from banklog.ledger import Ledger
 from banklog.state import State
-from banklog.sync import Syncer
+from banklog.sync import Syncer, account_key
 
 ACCOUNT_ID = "acc-uuid-1"
 IBAN = "RO49AAAA1B31007593840000"
+KEY = f"{IBAN}-RON"
 
 
 class FakeGoCardless:
@@ -146,8 +147,8 @@ def test_link_backfills_full_history_and_commits(syncer, fake, tmp_path):
     assert wait_and_backfill(syncer, "bank", pending, prompt=press_enter) == 0
     assert len(presses) == 2
     assert "date_from" not in transaction_requests(fake)[-1].url.params
-    assert (tmp_path / f"ledger/bank/{IBAN}/2024.jsonl").exists()
-    assert (tmp_path / f"ledger/bank/{IBAN}/2026.jsonl").exists()
+    assert (tmp_path / f"ledger/bank/{KEY}/2024.jsonl").exists()
+    assert (tmp_path / f"ledger/bank/{KEY}/2026.jsonl").exists()
     assert list((tmp_path / "raw/bank").glob("*-transactions.json"))
 
     state = State(tmp_path / "state.json")
@@ -179,10 +180,10 @@ def test_daily_sync_uses_lookback_and_dedups(syncer, fake, clock):
     summary, warnings, errors = syncer.sync_all()
     assert errors == [] and warnings == []
     assert transaction_requests(fake)[-1].url.params["date_from"] == "2026-10-18"
-    assert summary == [f"bank/{IBAN}: +1 (from 2026-10-18)"]
+    assert summary == [f"bank/{KEY}: +1 (from 2026-10-18)"]
 
     summary, _, _ = syncer.sync_all()
-    assert summary == [f"bank/{IBAN}: +0 (from 2026-10-29)"]
+    assert summary == [f"bank/{KEY}: +0 (from 2026-10-29)"]
 
 
 def test_warns_before_expiry_and_fails_after(syncer, fake, clock):
@@ -214,9 +215,18 @@ def test_progress_is_echoed_as_it_happens(syncer, fake):
     echoed = []
     syncer.echo = lambda message, err=False: echoed.append((message, err))
     syncer.sync_all()
-    assert echoed == [(f"bank/{IBAN}: +0 (from start)", False)]
+    assert echoed == [(f"bank/{KEY}: +0 (from start)", False)]
 
     fake.rate_limited = True
     echoed.clear()
     syncer.sync_all()
     assert len(echoed) == 1 and echoed[0][0].startswith("ERROR: bank: ") and echoed[0][1] is True
+
+
+def test_account_key_includes_currency():
+    # Revolut gives every currency wallet of an account the same IBAN.
+    ron = account_key({"iban": IBAN, "currency": "RON"}, "a1")
+    eur = account_key({"iban": IBAN, "currency": "EUR"}, "a2")
+    assert (ron, eur) == (KEY, f"{IBAN}-EUR")
+    assert account_key({"resourceId": "r1"}, "a3") == "r1"
+    assert account_key({}, "a4") == "a4"

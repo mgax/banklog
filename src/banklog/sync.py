@@ -20,13 +20,14 @@ class LinkError(Exception):
 
 
 def account_key(details: dict, account_id: str) -> str:
-    """Stable ledger folder name; GoCardless account ids change on every re-link."""
-    return (
-        details.get("iban")
-        or details.get("bban")
-        or details.get("resourceId")
-        or f"{details.get('currency', 'XXX')}-{account_id}"
-    )
+    """Stable ledger folder name; GoCardless account ids change on every re-link.
+
+    The currency is part of the key because some banks (Revolut) give every
+    currency wallet of an account the same IBAN.
+    """
+    base = details.get("iban") or details.get("bban") or details.get("resourceId") or account_id
+    currency = details.get("currency")
+    return f"{base}-{currency}" if currency else base
 
 
 class Syncer:
