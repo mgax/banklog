@@ -28,3 +28,7 @@ lint:
 # List GoCardless institution ids for a country
 institutions country:
     uv run banklog institutions {{ country }}
+
+# Import history from a django-nordigen Postgres dump (.sql or .sql.gz)
+import-nordigen dump:
+    uv run banklog import-nordigen {{ dump }}

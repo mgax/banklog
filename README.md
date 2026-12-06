@@ -46,6 +46,19 @@ Only booked transactions are recorded. Rows are deduplicated by the bank's
 `transactionId`, or by a hash of the transaction when the bank gives none; identical
 transactions on the same day are kept as long as each fetch returns them all.
 
+## Importing django-nordigen history
+
+```sh
+uv run banklog import-nordigen path/to/db.sql.gz   # or: just import-nordigen path/to/db.sql.gz
+```
+
+Reads the `django_nordigen_*` tables straight from a `pg_dump` (no Postgres needed)
+and merges the transactions into the ledger with `source: "nordigen"`, keyed by the
+IBAN and currency the account had at the time. The ledger stays authoritative: an old
+row is imported only if it predates the account's first ledger row, or if the ledger
+has no row with its transaction id nor its date and amount. Repeated Wise copies
+(same id and booking time) collapse to the last one stored. Running it again adds nothing.
+
 ## Deployment
 
 See `deploy/` for a systemd service and timer. Install as user units:

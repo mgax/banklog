@@ -1,12 +1,14 @@
 import subprocess
 import sys
 from datetime import date
+from pathlib import Path
 
 import click
 
 from .config import load_config
 from .gocardless import GoCardless
 from .ledger import Ledger
+from .nordigen_import import import_dump
 from .state import State
 from .sync import DEAD, LINKED, Syncer
 
@@ -109,6 +111,20 @@ def status():
         click.echo(f"{name}: {link['institution_id']} status={link['status']} expires={link['expires'] or '-'}")
         for account in link["accounts"].values():
             click.echo(f"  {account['key']} {account['currency'] or ''} {account['name'] or ''}".rstrip())
+
+
+@main.command("import-nordigen")
+@click.argument("dump", type=click.Path(exists=True, dir_okay=False, path_type=Path))
+def import_nordigen(dump):
+    """Import history from a django-nordigen Postgres DUMP (.sql or .sql.gz)."""
+    ledger = Ledger(load_config().ledger_dir)
+    ledger.ensure_repo()
+    accounts = import_dump(dump, ledger, echo=click.echo)
+    total = sum(account.added for account in accounts)
+    click.echo(f"Imported {total} transactions")
+    summary = "\n".join(f"{a.bank}/{a.key}: +{a.added}" for a in accounts if a.added)
+    pushed = save_ledger(ledger, f"Import django-nordigen history from {dump.name}\n\n{summary}\n")
+    sys.exit(0 if pushed else 1)
 
 
 @main.command()
