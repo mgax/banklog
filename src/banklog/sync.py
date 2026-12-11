@@ -41,7 +41,8 @@ class Syncer:
         self.echo = echo or (lambda message, err=False: None)
 
     def dump_raw(self, bank: str, label: str, data: dict) -> None:
-        path = self.raw_dir / safe_name(bank) / f"{self.now():%Y%m%dT%H%M%S}-{safe_name(label)}.json"
+        now = self.now()
+        path = self.raw_dir / safe_name(bank) / f"{now:%Y-%m}" / f"{now:%Y%m%dT%H%M%S}-{safe_name(label)}.json"
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(json.dumps(data, indent=2) + "\n")
 
