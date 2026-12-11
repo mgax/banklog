@@ -19,7 +19,8 @@ commands below):
 - `BANKLOG_DATA` – data directory (default `./data`), containing:
   - `ledger/` – git repo, `<bank>/<IBAN>-<currency>/<year>.jsonl`, committed after each update
     and pushed if it has a remote (with an upstream branch set); each account folder may hold a
-    hand-edited `account.toml` with a `label = "..."` (banklog never writes it)
+    hand-edited `account.toml` with a `label = "..."` (banklog never writes it);
+    `warnings.log` at its root records changed and ambiguous transactions and sync errors
   - `raw/` – every API response, unversioned, for inspection
   - `state.json` – bank links (requisitions), accounts and consent expiry
 
@@ -43,9 +44,15 @@ abandoned renewal leaves the existing link working.
 `sync` exits non-zero when any bank fails (expired consent, rate limit, ...) and
 warns on stderr 14 days before a consent expires.
 
-Only booked transactions are recorded. Rows are deduplicated by the bank's
-`transactionId`, or by a hash of the transaction when the bank gives none; identical
-transactions on the same day are kept as long as each fetch returns them all.
+Only booked transactions are recorded. A transaction is identified by the bank's
+`transactionId` (when it gives one), its date and its amount, and rows with the same
+identity are told apart by their content; identical transactions on the same day are
+kept as long as each fetch returns them all. When the bank changes other details of a
+booked transaction (description, timestamps, ...), the stored row is replaced. Each
+replacement, and each case too ambiguous to pair up (the new rows are then added
+alongside the old ones), is printed as a warning and appended to `warnings.log` at the
+root of the ledger repo, along with sync errors (expired consent, rate limits, ...),
+so they can be reviewed after weeks of unattended syncs.
 
 ## Importing django-nordigen history
 

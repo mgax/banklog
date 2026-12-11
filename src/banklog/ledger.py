@@ -2,24 +2,40 @@
 
 Layout: <root>/<bank>/<account>/<year>.jsonl, rows sorted by date.
 
-Dedup matches rows on their key plus a hash of their content, as a multiset: if a
-fetch returns N identical rows for a given account, the ledger ends up with N such
-rows. That keeps genuinely identical transactions (same day, amount and description)
-when the bank gives no transaction id, because overlapping fetches return the same
-booked rows. Matching on content as well as the id matters because some banks give
-one id to several transactions (Libra: a payment and its fee; Wise: both legs of a
-transfer), and a fetch may return only some of them.
+Rows are grouped by identity: the transaction id (when the bank gives one), the date
+and the amount, which stay fixed once a transaction is booked. The id alone is not
+enough because some banks give one id to several transactions (Libra: a payment and
+its fee; Wise: both legs of a transfer), and a fetch may return only some of them.
+
+Within a group, rows are matched on a hash of their content, as a multiset: if a
+fetch returns N identical rows, the ledger ends up with N such rows. That keeps
+genuinely identical transactions (same day, amount and description) when the bank
+gives no id, because overlapping fetches return the same booked rows.
+
+Banks may still change other fields of a booked transaction. When a group has exactly
+one stored row the fetch no longer returns and one incoming row the ledger lacks, the
+stored row is replaced. Each replacement, and each group where the pairing is
+ambiguous (the incoming rows are then added), is appended to WARNINGS_LOG (as are sync errors) so it can be
+reviewed long after an unattended sync. See
+https://enablebanking.com/blog/2024/10/29/how-to-sync-account-transactions-from-open-banking-apis-without-unique-transaction-ids
 """
 
+import dataclasses
 import hashlib
 import json
 import re
 import subprocess
-from collections import Counter, defaultdict
+from collections import defaultdict
+from collections.abc import Callable
+from dataclasses import dataclass
+from datetime import UTC, datetime
 from pathlib import Path
 
 # Fields some banks regenerate on every fetch; they must not affect the hash key.
 VOLATILE_FIELDS = {"internalTransactionId"}
+
+# Appended to on every replaced or ambiguous row and every sync error, at the ledger root, committed with the ledger.
+WARNINGS_LOG = "warnings.log"
 
 
 def transaction_date(tx: dict) -> str:
@@ -43,9 +59,21 @@ def dedup_key(tx: dict) -> str:
     return "hash:" + content_hash(tx)
 
 
-def match_key(row: dict) -> tuple[str, str]:
-    """What makes two ledger rows the same transaction."""
-    return row["key"], content_hash(row["raw"])
+def identity(row: dict) -> tuple[str, str, str, str]:
+    """Fields of a booked transaction that should never change. Hash keys change with content, so they don't count."""
+    key = row["key"] if row["key"].startswith("id:") else ""
+    return key, row["date"], row["amount"], row["currency"]
+
+
+def changed_fields(old: dict, new: dict) -> list[str]:
+    return sorted(k for k in old.keys() | new.keys() if k not in VOLATILE_FIELDS and old.get(k) != new.get(k))
+
+
+@dataclass
+class Merge:
+    added: int = 0
+    updated: int = 0
+    warnings: list[str] = dataclasses.field(default_factory=list)
 
 
 def normalize(tx: dict, source: str) -> dict:
@@ -86,8 +114,9 @@ def read_rows(path: Path) -> list[dict]:
 
 
 class Ledger:
-    def __init__(self, root: Path):
+    def __init__(self, root: Path, now: Callable[[], datetime] | None = None):
         self.root = root
+        self.now = now or (lambda: datetime.now(UTC))
 
     def account_dir(self, bank: str, account: str) -> Path:
         return self.root / safe_name(bank) / safe_name(account)
@@ -100,32 +129,77 @@ class Ledger:
                 return max(row["date"] for row in rows)
         return None
 
-    def add(self, bank: str, account: str, rows: list[dict]) -> int:
-        """Merge rows into the ledger; return how many were new."""
+    def add(self, bank: str, account: str, rows: list[dict]) -> Merge:
+        """Merge rows into the ledger; warnings are also appended to WARNINGS_LOG."""
         by_year: dict[str, list[dict]] = defaultdict(list)
         for row in rows:
             by_year[row["date"][:4]].append(row)
 
-        added = 0
-        for year, incoming in by_year.items():
+        result = Merge()
+        for year, incoming in sorted(by_year.items()):
             path = self.account_dir(bank, account) / f"{year}.jsonl"
             existing = read_rows(path)
-            have = Counter(match_key(row) for row in existing)
-            by_key: dict[tuple[str, str], list[dict]] = defaultdict(list)
+            stored: dict[tuple, list[int]] = defaultdict(list)
+            for i, row in enumerate(existing):
+                stored[identity(row)].append(i)
+            arriving: dict[tuple, list[dict]] = defaultdict(list)
             for row in incoming:
-                by_key[match_key(row)].append(row)
+                arriving[identity(row)].append(row)
 
-            new = []
-            for key, candidates in by_key.items():
-                new.extend(candidates[have[key] :])
-            if not new:
+            new, updated = [], 0
+            for ident, group in arriving.items():
+                stale, fresh = self._unmatched(existing, stored[ident], group)
+                if not fresh:
+                    continue
+                key, date, amount, currency = ident
+                what = f"{bank}/{account}: {date} {amount} {currency} {key or '(no id)'}"
+                if len(stale) == 1 and len(fresh) == 1:
+                    old = existing[stale[0]]
+                    fields = ", ".join(changed_fields(old["raw"], fresh[0]["raw"]))
+                    existing[stale[0]] = fresh[0]
+                    updated += 1
+                    result.warnings.append(f"{what} changed ({fields}); replaced the stored row")
+                    continue
+                if stale:
+                    result.warnings.append(
+                        f"{what}: {len(stale)} stored rows no longer returned and {len(fresh)} new ones;"
+                        " added the new ones, check for duplicates"
+                    )
+                new.extend(fresh)
+            if not new and not updated:
                 continue
 
             merged = sorted(existing + new, key=lambda row: row["date"])
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_text("".join(json.dumps(row, sort_keys=True) + "\n" for row in merged))
-            added += len(new)
-        return added
+            result.added += len(new)
+            result.updated += updated
+        self.log(result.warnings)
+        return result
+
+    @staticmethod
+    def _unmatched(existing: list[dict], indexes: list[int], incoming: list[dict]) -> tuple[list[int], list[dict]]:
+        """Pair stored and incoming rows with the same content; return (stored indexes left, incoming rows left)."""
+        by_hash: dict[str, list[int]] = defaultdict(list)
+        for i in indexes:
+            by_hash[content_hash(existing[i]["raw"])].append(i)
+        fresh = []
+        for row in incoming:
+            same = by_hash[content_hash(row["raw"])]
+            if same:
+                same.pop()
+            else:
+                fresh.append(row)
+        return [i for left in by_hash.values() for i in left], fresh
+
+    def log(self, lines: list[str]) -> None:
+        """Append timestamped lines to WARNINGS_LOG."""
+        if not lines:
+            return
+        self.root.mkdir(parents=True, exist_ok=True)
+        stamp = self.now().strftime("%Y-%m-%d %H:%M:%S%z")
+        with (self.root / WARNINGS_LOG).open("a") as f:
+            f.writelines(f"{stamp} {line}\n" for line in lines)
 
     def _git(self, *args: str) -> subprocess.CompletedProcess:
         return subprocess.run(["git", *args], cwd=self.root, check=True, capture_output=True, text=True)

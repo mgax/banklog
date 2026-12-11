@@ -152,7 +152,10 @@ def import_dump(path: Path, ledger: Ledger, echo=print) -> list[AccountImport]:
         echo(f"skipped {line}: unknown institution")
     for account in accounts:
         rows = select_rows(account, existing_rows(ledger, account.bank, account.key))
-        account.added = ledger.add(account.bank, account.key, rows)
+        merge = ledger.add(account.bank, account.key, rows)
+        account.added = merge.added
+        for warning in merge.warnings:
+            echo(f"WARNING: {warning}")
         echo(
             f"{account.bank}/{account.key}: +{account.added}"
             f" ({account.before_cutoff} before cutoff, {account.missing} missing from ledger,"

@@ -115,8 +115,11 @@ class Syncer:
             data = self.gc.transactions(account_id, date_from)
             self.dump_raw(name, f"{account_id}-transactions", data)
             rows = [normalize(tx, SOURCE) for tx in data["transactions"]["booked"]]
-            added = self.ledger.add(name, account["key"], rows)
-            line = f"{name}/{account['key']}: +{added} (from {date_from or 'start'})"
+            merge = self.ledger.add(name, account["key"], rows)
+            for warning in merge.warnings:
+                self.echo(f"WARNING: {warning}", err=True)
+            changed = f", {merge.updated} changed" if merge.updated else ""
+            line = f"{name}/{account['key']}: +{merge.added}{changed} (from {date_from or 'start'})"
             self.echo(line)
             summary.append(line)
         return summary
@@ -130,6 +133,7 @@ class Syncer:
             except Exception as e:  # noqa: BLE001 - one failing bank must not stop the others
                 errors.append(f"{name}: {e}")
                 self.echo(f"ERROR: {errors[-1]}", err=True)
+                self.ledger.log([f"ERROR: {errors[-1]}"])
                 continue
             days_left = self.days_left(name)
             if days_left is not None and days_left <= EXPIRY_WARNING_DAYS:

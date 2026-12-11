@@ -186,6 +186,23 @@ def test_daily_sync_uses_lookback_and_dedups(syncer, fake, clock):
     assert summary == [f"bank/{KEY}: +0 (from 2026-10-29)"]
 
 
+def test_changed_transaction_is_echoed_and_logged_in_ledger(syncer, fake, tmp_path):
+    fake.booked = [tx("t1", "2026-11-01", "-10")]
+    link_bank(syncer, fake)
+    syncer.sync_link("bank", full=True)
+    echoed = []
+    syncer.echo = lambda message, err=False: echoed.append((message, err))
+
+    fake.booked[0]["remittanceInformationUnstructured"] = "late detail"
+    summary, _, _ = syncer.sync_all()
+    assert summary == [f"bank/{KEY}: +0, 1 changed (from 2026-10-18)"]
+    warning = (
+        f"bank/{KEY}: 2026-11-01 -10 RON id:t1 changed (remittanceInformationUnstructured); replaced the stored row"
+    )
+    assert echoed[0] == (f"WARNING: {warning}", True)
+    assert (tmp_path / "ledger/warnings.log").read_text().endswith(f" {warning}\n")
+
+
 def test_warns_before_expiry_and_fails_after(syncer, fake, clock):
     link_bank(syncer, fake)
 
@@ -199,11 +216,12 @@ def test_warns_before_expiry_and_fails_after(syncer, fake, clock):
     assert errors == ["bank: consent expired, run `banklog link` again"]
 
 
-def test_rate_limit_is_an_error(syncer, fake):
+def test_rate_limit_is_an_error(syncer, fake, tmp_path):
     link_bank(syncer, fake)
     fake.rate_limited = True
     _, _, errors = syncer.sync_all()
     assert len(errors) == 1 and "rate limited" in errors[0]
+    assert (tmp_path / "ledger/warnings.log").read_text().endswith(f" ERROR: {errors[0]}\n")
 
 
 def test_institutions_by_country(syncer):
