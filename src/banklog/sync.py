@@ -2,7 +2,7 @@ import json
 from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 
-from .gocardless import GoCardless
+from .gocardless import GoCardless, GoCardlessError
 from .ledger import Ledger, normalize, safe_name
 from .state import State
 
@@ -134,6 +134,8 @@ class Syncer:
                 errors.append(f"{name}: {e}")
                 self.echo(f"ERROR: {errors[-1]}", err=True)
                 self.ledger.log([f"ERROR: {errors[-1]}"])
+                details = e.dump() if isinstance(e, GoCardlessError) else {}
+                self.dump_raw(name, "error", {"error": f"{type(e).__name__}: {e}", **details})
                 continue
             days_left = self.days_left(name)
             if days_left is not None and days_left <= EXPIRY_WARNING_DAYS:

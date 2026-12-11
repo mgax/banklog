@@ -2,7 +2,7 @@ import json
 import subprocess
 from datetime import UTC, datetime
 
-from banklog.cli import save_ledger
+from banklog.cli import save
 from banklog.ledger import Ledger, Merge, dedup_key, normalize
 
 
@@ -113,10 +113,10 @@ def test_save_ledger_pushes_to_remote(tmp_path):
     git(ledger.root, "push", "--quiet", "--set-upstream", "origin", "HEAD")
 
     ledger.add("bank", "RO49", rows(tx("2026-01-02", "-2")))
-    assert save_ledger(ledger, "second") is True
+    assert save(ledger, "second") is True
     assert git(remote, "log", "--format=%s").splitlines() == ["second", "first"]
 
-    assert save_ledger(ledger, "nothing changed") is True
+    assert save(ledger, "nothing changed") is True
 
 
 def test_save_ledger_reports_failed_push(tmp_path):
@@ -128,7 +128,7 @@ def test_save_ledger_reports_failed_push(tmp_path):
     git(ledger.root, "config", "branch." + git(ledger.root, "branch", "--show-current").strip() + ".remote", "origin")
 
     ledger.add("bank", "RO49", rows(tx("2026-01-02", "-2")))
-    assert save_ledger(ledger, "second") is False
+    assert save(ledger, "second") is False
     assert git(ledger.root, "log", "--format=%s").splitlines() == ["second", "first"]
 
 

@@ -6,7 +6,24 @@ BASE_URL = "https://bankaccountdata.gocardless.com/api/v2/"
 
 
 class GoCardlessError(Exception):
-    pass
+    def __init__(self, message: str, response: httpx.Response | None = None):
+        super().__init__(message)
+        self.response = response
+
+    def dump(self) -> dict:
+        """The failed request and response, for the raw responses repo."""
+        if self.response is None:
+            return {}
+        try:
+            body = self.response.json()
+        except ValueError:
+            body = self.response.text
+        return {
+            "request": f"{self.response.request.method} {self.response.request.url.path}",
+            "status": self.response.status_code,
+            "headers": {k: v for k, v in self.response.headers.items() if "ratelimit" in k.lower()},
+            "body": body,
+        }
 
 
 class RateLimited(GoCardlessError):
@@ -35,9 +52,9 @@ class GoCardless:
 
     def _check(self, method: str, path: str, resp: httpx.Response) -> Any:
         if resp.status_code == 429:
-            raise RateLimited(f"{method} {path}: rate limited: {resp.text}")
+            raise RateLimited(f"{method} {path}: rate limited: {resp.text}", resp)
         if resp.is_error:
-            raise GoCardlessError(f"{method} {path}: HTTP {resp.status_code}: {resp.text}")
+            raise GoCardlessError(f"{method} {path}: HTTP {resp.status_code}: {resp.text}", resp)
         return resp.json()
 
     def institutions(self, country: str) -> list[dict]:

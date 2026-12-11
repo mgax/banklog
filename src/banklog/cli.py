@@ -9,6 +9,7 @@ from .config import load_config
 from .gocardless import GoCardless
 from .ledger import Ledger
 from .nordigen_import import import_dump
+from .repo import GitRepo
 from .state import State
 from .sync import DEAD, LINKED, Syncer
 
@@ -25,18 +26,27 @@ def make_syncer() -> Syncer:
     return Syncer(make_gocardless(), State(config.state_path), ledger, config.raw_dir, echo=click.echo)
 
 
-def save_ledger(ledger: Ledger, message: str) -> bool:
-    """Commit ledger changes and push them if the repo has a remote; return False if the push failed."""
-    if not ledger.commit(message):
+def save(repo: GitRepo, message: str) -> bool:
+    """Commit a repo's changes and push them if it has a remote; return False if the push failed."""
+    if not repo.commit(message):
         return True
-    click.echo("Committed ledger changes")
+    click.echo(f"Committed {repo.root.name} changes")
     try:
-        if ledger.push():
-            click.echo("Pushed ledger")
+        if repo.push():
+            click.echo(f"Pushed {repo.root.name}")
     except subprocess.CalledProcessError as e:
-        click.echo(f"ERROR: git push failed, will retry after the next commit: {e.stderr.strip()}", err=True)
+        click.echo(
+            f"ERROR: git push of {repo.root.name} failed, will retry after the next commit: {e.stderr.strip()}",
+            err=True,
+        )
         return False
     return True
+
+
+def save_all(syncer: Syncer, message: str) -> bool:
+    """Commit and push the ledger and the raw API responses; return False if a push failed."""
+    pushed = [save(syncer.ledger, message), save(GitRepo(syncer.raw_dir), message)]
+    return all(pushed)
 
 
 def press_enter(message: str) -> None:
@@ -60,7 +70,7 @@ def wait_and_backfill(syncer: Syncer, name: str, link: dict, prompt=press_enter)
         click.echo(f"Not linked yet (status {status}).")
     syncer.complete_link(name, link)
     syncer.sync_link(name, full=True)
-    return 0 if save_ledger(syncer.ledger, f"Link {name} ({date.today()})") else 1
+    return 0 if save_all(syncer, f"Link {name} ({date.today()})") else 1
 
 
 @click.group(help="Download bank transactions into a JSONL ledger")
@@ -97,7 +107,7 @@ def sync():
     summary, warnings, errors = syncer.sync_all()
     for line in warnings:
         click.echo(f"WARNING: {line}", err=True)
-    pushed = save_ledger(syncer.ledger, f"Sync {date.today()}\n\n" + "\n".join(summary) + "\n")
+    pushed = save_all(syncer, f"Sync {date.today()}\n\n" + "\n".join(summary) + "\n")
     sys.exit(1 if errors or not pushed else 0)
 
 
@@ -123,7 +133,7 @@ def import_nordigen(dump):
     total = sum(account.added for account in accounts)
     click.echo(f"Imported {total} transactions")
     summary = "\n".join(f"{a.bank}/{a.key}: +{a.added}" for a in accounts if a.added)
-    pushed = save_ledger(ledger, f"Import django-nordigen history from {dump.name}\n\n{summary}\n")
+    pushed = save(ledger, f"Import django-nordigen history from {dump.name}\n\n{summary}\n")
     sys.exit(0 if pushed else 1)
 
 

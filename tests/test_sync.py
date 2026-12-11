@@ -1,4 +1,5 @@
 import json
+import subprocess
 from datetime import UTC, datetime, timedelta
 
 import httpx
@@ -150,6 +151,11 @@ def test_link_backfills_full_history_and_commits(syncer, fake, tmp_path):
     assert (tmp_path / f"ledger/bank/{KEY}/2024.jsonl").exists()
     assert (tmp_path / f"ledger/bank/{KEY}/2026.jsonl").exists()
     assert list((tmp_path / "raw/bank").glob("*-transactions.json"))
+    for repo in ("ledger", "raw"):
+        log = subprocess.run(
+            ["git", "log", "--format=%s"], cwd=tmp_path / repo, capture_output=True, text=True, check=True
+        )
+        assert log.stdout.startswith("Link bank ("), repo
 
     state = State(tmp_path / "state.json")
     assert state.links["bank"]["status"] == "LN"
@@ -222,6 +228,11 @@ def test_rate_limit_is_an_error(syncer, fake, tmp_path):
     _, _, errors = syncer.sync_all()
     assert len(errors) == 1 and "rate limited" in errors[0]
     assert (tmp_path / "ledger/warnings.log").read_text().endswith(f" ERROR: {errors[0]}\n")
+    [dump] = (tmp_path / "raw/bank").glob("*-error.json")
+    error = json.loads(dump.read_text())
+    assert error["error"].startswith("RateLimited: GET accounts/")
+    assert error["request"] == f"GET /api/v2/accounts/{ACCOUNT_ID}/transactions/"
+    assert (error["status"], error["body"]) == (429, {"detail": "limit"})
 
 
 def test_institutions_by_country(syncer):
