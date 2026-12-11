@@ -162,6 +162,19 @@ def test_link_backfills_full_history_and_commits(syncer, fake, tmp_path):
     assert state.links["bank"]["expires"].startswith("2027-05-12")
 
 
+def test_failed_backfill_saves_error_response(syncer, fake, tmp_path):
+    fake.rate_limited = True
+    pending = syncer.start_link("bank", "BANK_RO", "https://localhost")
+    fake.requisitions["req-1"] = "LN"
+    assert wait_and_backfill(syncer, "bank", pending, prompt=lambda _: None) == 1
+    [dump] = (tmp_path / "raw/bank/2026-11").glob("*-error.json")
+    assert json.loads(dump.read_text())["status"] == 429
+    log = subprocess.run(
+        ["git", "log", "--format=%s"], cwd=tmp_path / "raw", capture_output=True, text=True, check=True
+    )
+    assert log.stdout.startswith("Link bank failed (")
+
+
 def test_renewal_replaces_link_only_when_complete(syncer, fake, tmp_path):
     link_bank(syncer, fake)
 

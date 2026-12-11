@@ -46,6 +46,11 @@ class Syncer:
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(json.dumps(data, indent=2) + "\n")
 
+    def dump_error(self, bank: str, e: Exception) -> None:
+        """Save an error, with the GoCardless response when there is one, next to the raw responses."""
+        details = e.dump() if isinstance(e, GoCardlessError) else {}
+        self.dump_raw(bank, "error", {"error": f"{type(e).__name__}: {e}", **details})
+
     def start_link(self, name: str, institution_id: str, redirect: str) -> dict:
         """Create an agreement for the maximum history and access period; return the pending link.
 
@@ -135,8 +140,7 @@ class Syncer:
                 errors.append(f"{name}: {e}")
                 self.echo(f"ERROR: {errors[-1]}", err=True)
                 self.ledger.log([f"ERROR: {errors[-1]}"])
-                details = e.dump() if isinstance(e, GoCardlessError) else {}
-                self.dump_raw(name, "error", {"error": f"{type(e).__name__}: {e}", **details})
+                self.dump_error(name, e)
                 continue
             days_left = self.days_left(name)
             if days_left is not None and days_left <= EXPIRY_WARNING_DAYS:

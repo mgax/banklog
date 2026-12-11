@@ -59,18 +59,29 @@ def wait_and_backfill(syncer: Syncer, name: str, link: dict, prompt=press_enter)
     Many banks only release history older than 90 days right after SCA,
     so the backfill can't wait for the next scheduled sync.
     """
-    while True:
-        prompt("Press Enter once you've given consent... ")
-        status = syncer.check_link(name, link)
-        if status == LINKED:
-            break
-        if status in DEAD:
-            click.echo(f"{name}: giving up, requisition status {status}", err=True)
-            return 1
-        click.echo(f"Not linked yet (status {status}).")
-    syncer.complete_link(name, link)
-    syncer.sync_link(name, full=True)
+    try:
+        while True:
+            prompt("Press Enter once you've given consent... ")
+            status = syncer.check_link(name, link)
+            if status == LINKED:
+                break
+            if status in DEAD:
+                click.echo(f"{name}: giving up, requisition status {status}", err=True)
+                return 1
+            click.echo(f"Not linked yet (status {status}).")
+        syncer.complete_link(name, link)
+        syncer.sync_link(name, full=True)
+    except Exception as e:  # noqa: BLE001 - save the error response before giving up
+        return link_failed(syncer, name, e)
     return 0 if save_all(syncer, f"Link {name} ({date.today()})") else 1
+
+
+def link_failed(syncer: Syncer, name: str, e: Exception) -> int:
+    """Report a failed link, saving the error response and whatever was fetched before it."""
+    click.echo(f"ERROR: {name}: {e}", err=True)
+    syncer.dump_error(name, e)
+    save_all(syncer, f"Link {name} failed ({date.today()})\n\n{e}\n")
+    return 1
 
 
 @click.group(help="Download bank transactions into a JSONL ledger")
@@ -94,7 +105,10 @@ def link(name, institution_id, redirect):
     the GoCardless institution id, e.g. PROCREDIT_RO_MIROROBU.
     """
     syncer = make_syncer()
-    pending = syncer.start_link(name, institution_id, redirect)
+    try:
+        pending = syncer.start_link(name, institution_id, redirect)
+    except Exception as e:  # noqa: BLE001 - save the error response before giving up
+        sys.exit(link_failed(syncer, name, e))
     click.echo(f"Open this link to give consent, then come back here:\n\n  {pending['link']}\n")
     click.echo("(Ctrl-C to abandon; an existing link with this name stays as it is.)")
     sys.exit(wait_and_backfill(syncer, name, pending))
