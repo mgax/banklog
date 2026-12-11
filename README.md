@@ -71,14 +71,12 @@ has no row with its transaction id nor its date and amount. Repeated Wise copies
 
 ## Deployment
 
-See `deploy/` for a systemd service and timer. Install as user units:
-
-```sh
-cp deploy/banklog.{service,timer} ~/.config/systemd/user/
-systemctl --user daemon-reload
-systemctl --user enable --now banklog.timer
-loginctl enable-linger "$USER"   # run without being logged in
-```
+Run `banklog sync` once a day (systemd timer, cron, ...) from a checkout with
+`secrets.toml` and `data/` in place, or with `BANKLOG_SECRETS` and `BANKLOG_DATA` set.
+Before the first run, clone the `ledger/` and `raw/` repos into the data directory, so
+that `sync` can push them. Alert on a non-zero exit code. Only one machine should
+sync: banklog never pulls, so syncs from two clones would make their pushes diverge.
+Run `link` on that same machine, since it updates `state.json` in the ledger.
 
 ## Development
 
