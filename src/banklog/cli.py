@@ -13,6 +13,10 @@ from .repo import GitRepo
 from .state import State
 from .sync import DEAD, LINKED, Syncer
 
+# `sync` exit codes: a bank failed or a push failed, or else a consent is about to expire.
+EXIT_FAILED = 1
+EXIT_EXPIRING = 2
+
 
 def make_gocardless() -> GoCardless:
     secrets = load_config().secrets["gocardless"]
@@ -122,7 +126,9 @@ def sync():
     for line in warnings:
         click.echo(f"WARNING: {line}", err=True)
     pushed = save_all(syncer, f"Sync {date.today()}\n\n" + "\n".join(summary) + "\n")
-    sys.exit(1 if errors or not pushed else 0)
+    if errors or not pushed:
+        sys.exit(EXIT_FAILED)
+    sys.exit(EXIT_EXPIRING if warnings else 0)
 
 
 @main.command()

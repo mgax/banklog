@@ -42,8 +42,9 @@ so history continues in the same files. The new
 link replaces the old one in `state.json` only once consent is complete, so an
 abandoned renewal leaves the existing link working.
 
-`sync` exits non-zero when any bank fails (expired consent, rate limit, ...) and
-warns on stderr 14 days before a consent expires.
+`sync` exits 1 when any bank fails (expired consent, rate limit, ...) or a push fails.
+Otherwise it exits 2 when a consent expires within 14 days (and warns on stderr), and 0
+when all is well.
 
 Only booked transactions are recorded. A transaction is identified by the bank's
 `transactionId` (when it gives one), its date and its amount, and rows with the same
