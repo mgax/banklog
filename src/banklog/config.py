@@ -19,7 +19,8 @@ class Config:
 
     @property
     def state_path(self) -> Path:
-        return self.data_dir / "state.json"
+        # In the ledger repo, so it is versioned and backed up along with the transactions.
+        return self.ledger_dir / "state.json"
 
 
 def load_config() -> Config:

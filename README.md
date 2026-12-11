@@ -20,10 +20,10 @@ commands below):
   - `ledger/` – git repo, `<bank>/<IBAN>-<currency>/<year>.jsonl`, committed after each update
     and pushed if it has a remote (with an upstream branch set); each account folder may hold a
     hand-edited `account.toml` with a `label = "..."` (banklog never writes it);
-    `warnings.log` at its root records changed and ambiguous transactions and sync errors
+    `warnings.log` at its root records changed and ambiguous transactions and sync errors;
+    `state.json` at its root holds the bank links (requisitions), accounts and consent expiry
   - `raw/` – every API response, `<bank>/<YYYY-MM>/<time>-<what>.json`, including errors
     (`*-error.json`), for inspection; a git repo, committed and pushed like `ledger/`
-  - `state.json` – bank links (requisitions), accounts and consent expiry
 
 ## Usage
 
